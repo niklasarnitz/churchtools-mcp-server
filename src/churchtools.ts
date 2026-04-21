@@ -1,0 +1,156 @@
+import type { ServerConfig } from './types.js'
+
+const METHODS_WITHOUT_BODY = new Set(['GET', 'HEAD'])
+
+export class ChurchToolsApiClient {
+  constructor(private readonly config: ServerConfig) {}
+
+  async request(args: {
+    method: string | undefined
+    path: string
+    query:
+      | Record<string, string | number | boolean | Array<string | number | boolean> | null>
+      | undefined
+    headers: Record<string, string> | undefined
+    body: unknown
+    maxResponseCharacters: number | undefined
+  }) {
+    const method = (args.method ?? 'GET').toUpperCase()
+    const url = this.buildUrl(args.path, args.query)
+    const headers = new Headers({
+      Accept: 'application/json, text/plain;q=0.9, */*;q=0.8',
+      Authorization: `Login ${this.config.loginToken}`,
+    })
+
+    for (const [headerName, headerValue] of Object.entries(args.headers ?? {})) {
+      if (headerName.toLowerCase() !== 'authorization') {
+        headers.set(headerName, headerValue)
+      }
+    }
+
+    let body: string | undefined
+
+    if (!METHODS_WITHOUT_BODY.has(method) && args.body !== undefined) {
+      body = typeof args.body === 'string' ? args.body : JSON.stringify(args.body)
+
+      if (!headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json')
+      }
+    }
+
+    const requestInit: RequestInit = {
+      method,
+      headers,
+    }
+
+    if (body !== undefined) {
+      requestInit.body = body
+    }
+
+    const response = await fetch(url, requestInit)
+
+    const contentType = response.headers.get('content-type') ?? 'application/octet-stream'
+    const rawText = await response.text()
+    const parsedBody = parseResponseBody(rawText, contentType)
+    const maxCharacters = args.maxResponseCharacters ?? 120_000
+    const serializedBody =
+      typeof parsedBody === 'string'
+        ? parsedBody
+        : JSON.stringify(parsedBody, null, 2)
+    const truncated = serializedBody.length > maxCharacters
+
+    const responseHeaders: Record<string, string> = {}
+    response.headers.forEach((value, key) => {
+      responseHeaders[key] = value
+    })
+
+    return {
+      ok: response.ok,
+      status: response.status,
+      statusText: response.statusText,
+      url,
+      method,
+      contentType,
+      truncated,
+      bodyCharacterCount: serializedBody.length,
+      body:
+        truncated
+          ? `${serializedBody.slice(0, maxCharacters)}\n\n...[truncated ${serializedBody.length - maxCharacters} more characters]`
+          : parsedBody,
+      headers: responseHeaders,
+    }
+  }
+
+  private buildUrl(
+    rawPath: string,
+    query?: Record<string, string | number | boolean | Array<string | number | boolean> | null>,
+  ): string {
+    const normalizedPath = normalizeChurchToolsPath(rawPath, this.config.instanceUrl)
+    const url = new URL(normalizedPath, ensureTrailingSlash(this.config.instanceUrl))
+
+    for (const [key, value] of Object.entries(query ?? {})) {
+      if (value === null || value === undefined) {
+        continue
+      }
+
+      if (Array.isArray(value)) {
+        for (const entry of value) {
+          url.searchParams.append(key, String(entry))
+        }
+      } else {
+        url.searchParams.set(key, String(value))
+      }
+    }
+
+    return url.toString()
+  }
+}
+
+function normalizeChurchToolsPath(rawPath: string, instanceUrl: string): string {
+  const value = rawPath.trim()
+
+  if (value.startsWith('http://') || value.startsWith('https://')) {
+    const candidate = new URL(value)
+    const instance = new URL(instanceUrl)
+
+    if (candidate.origin !== instance.origin) {
+      throw new Error('Absolute URLs must point to the configured ChurchTools instance.')
+    }
+
+    if (!candidate.pathname.startsWith('/api')) {
+      throw new Error('Absolute URLs must target the ChurchTools /api path.')
+    }
+
+    return `${candidate.pathname}${candidate.search}`
+  }
+
+  if (!value) {
+    throw new Error('A ChurchTools API path is required.')
+  }
+
+  const withLeadingSlash = value.startsWith('/') ? value : `/${value}`
+
+  return withLeadingSlash.startsWith('/api')
+    ? withLeadingSlash
+    : `/api${withLeadingSlash}`
+}
+
+function ensureTrailingSlash(value: string): string {
+  return value.endsWith('/') ? value : `${value}/`
+}
+
+function parseResponseBody(rawText: string, contentType: string): unknown {
+  if (!rawText) {
+    return null
+  }
+
+  if (contentType.includes('json')) {
+    try {
+      return JSON.parse(rawText)
+    } catch {
+      return rawText
+    }
+  }
+
+  return rawText
+}
