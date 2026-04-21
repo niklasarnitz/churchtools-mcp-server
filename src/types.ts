@@ -3,6 +3,7 @@ export interface ServerConfig {
   apiBaseUrl: string
   loginToken: string
   academyLocale: string
+  anonymizePersonalData: boolean
 }
 
 export interface OpenApiOperationRecord {

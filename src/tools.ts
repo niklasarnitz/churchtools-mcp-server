@@ -14,13 +14,15 @@ export function registerTools(
 ) {
   const apiClient = new ChurchToolsApiClient(config)
   const academyClient = new ChurchToolsAcademyClient(config.academyLocale)
+  const liveApiDescription = config.anonymizePersonalData
+    ? 'Make a live request against the configured ChurchTools instance using the server-configured login token. Use this to test endpoints, confirm data shapes, and extract data from the live system. Hinweis: personenbezogene Daten in Live-Antworten werden auf MCP-Ebene anonymisiert, bevor sie an das Modell weitergegeben werden.'
+    : 'Make a live request against the configured ChurchTools instance using the server-configured login token. Use this to test endpoints, confirm data shapes, and extract data from the live system.'
 
   server.registerTool(
     'churchtools_api_request',
     {
       title: 'Call the configured ChurchTools API',
-      description:
-        'Make a live request against the configured ChurchTools instance using the server-configured login token. Use this to test endpoints, confirm data shapes, and extract data from the live system.',
+      description: liveApiDescription,
       inputSchema: {
         method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']).optional(),
         path: z.string().min(1),

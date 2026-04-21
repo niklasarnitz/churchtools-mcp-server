@@ -25,6 +25,15 @@ The server reads its configuration from environment variables:
 - `CHURCHTOOLS_BASE_URL` - your ChurchTools base URL, for example `https://example.church.tools`
 - `CHURCHTOOLS_LOGIN_TOKEN` - a ChurchTools login token used as `Authorization: Login <token>`
 - `CHURCHTOOLS_ACADEMY_LOCALE` - optional, defaults to `de`
+- `CHURCHTOOLS_ANONYMIZE_PERSONAL_DATA` - optional, defaults to `true`; set to `false` to pass live API responses through without anonymizing person and address data
+
+When anonymization is enabled, live `churchtools_api_request` responses are sanitized on the MCP layer before they are returned to the model. The sanitizer targets ChurchTools person and address payloads, including `Person`, `DomainObjectPerson`, `DomainObjectExternalPerson`, `DomainObjectGroupMembership`, `Address`, and `AddressSearchResult`-style structures.
+
+## Privacy Disclaimer
+
+This project anonymizes sensitive data on a best-effort basis only. It is designed to reduce exposure of personal and other sensitive data to LLMs, but it cannot guarantee complete protection in every response shape or free-text field.
+
+You remain responsible for assessing whether the software is appropriate for your privacy and compliance requirements. See [DISCLAIMER.md](file:///Users/narnitz/work/churchtools-mcp-server/DISCLAIMER.md) for the full privacy and liability disclaimer.
 
 ## Run From Npm
 
@@ -51,7 +60,8 @@ npm run churchtools-mcp-server
       "env": {
         "CHURCHTOOLS_BASE_URL": "https://example.church.tools",
         "CHURCHTOOLS_LOGIN_TOKEN": "your-login-token",
-        "CHURCHTOOLS_ACADEMY_LOCALE": "de"
+        "CHURCHTOOLS_ACADEMY_LOCALE": "de",
+        "CHURCHTOOLS_ANONYMIZE_PERSONAL_DATA": "true"
       }
     }
   }

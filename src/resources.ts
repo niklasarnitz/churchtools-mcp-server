@@ -25,6 +25,7 @@ export function registerResources(
               instanceUrl: config.instanceUrl,
               apiBaseUrl: config.apiBaseUrl,
               academyLocale: config.academyLocale,
+              anonymizePersonalData: config.anonymizePersonalData,
             },
             null,
             2,

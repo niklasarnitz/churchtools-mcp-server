@@ -1,5 +1,10 @@
 import type { ServerConfig } from './types.js'
 
+import {
+  anonymizeChurchToolsData,
+  anonymizeNonJsonResponseBody,
+} from './anonymize.js'
+
 const METHODS_WITHOUT_BODY = new Set(['GET', 'HEAD'])
 
 export class ChurchToolsApiClient {
@@ -52,11 +57,14 @@ export class ChurchToolsApiClient {
     const contentType = response.headers.get('content-type') ?? 'application/octet-stream'
     const rawText = await response.text()
     const parsedBody = parseResponseBody(rawText, contentType)
+    const responseBody = this.config.anonymizePersonalData
+      ? anonymizeResponseBody(parsedBody, contentType)
+      : parsedBody
     const maxCharacters = args.maxResponseCharacters ?? 120_000
     const serializedBody =
-      typeof parsedBody === 'string'
-        ? parsedBody
-        : JSON.stringify(parsedBody, null, 2)
+      typeof responseBody === 'string'
+        ? responseBody
+        : JSON.stringify(responseBody, null, 2)
     const truncated = serializedBody.length > maxCharacters
 
     const responseHeaders: Record<string, string> = {}
@@ -70,13 +78,19 @@ export class ChurchToolsApiClient {
       statusText: response.statusText,
       url,
       method,
+      anonymization: {
+        enabled: this.config.anonymizePersonalData,
+        note: this.config.anonymizePersonalData
+          ? 'Personenbezogene Daten wurden auf MCP-Ebene anonymisiert, bevor diese Antwort an das Modell weitergegeben wurde.'
+          : 'Personenbezogene Daten werden unveraendert an das Modell weitergegeben, weil die MCP-Anonymisierung deaktiviert ist.',
+      },
       contentType,
       truncated,
       bodyCharacterCount: serializedBody.length,
       body:
         truncated
           ? `${serializedBody.slice(0, maxCharacters)}\n\n...[truncated ${serializedBody.length - maxCharacters} more characters]`
-          : parsedBody,
+          : responseBody,
       headers: responseHeaders,
     }
   }
@@ -153,4 +167,10 @@ function parseResponseBody(rawText: string, contentType: string): unknown {
   }
 
   return rawText
+}
+
+function anonymizeResponseBody(parsedBody: unknown, contentType: string): unknown {
+  return typeof parsedBody === 'string'
+    ? anonymizeNonJsonResponseBody(contentType)
+    : anonymizeChurchToolsData(parsedBody)
 }

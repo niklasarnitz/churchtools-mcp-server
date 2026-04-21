@@ -40,12 +40,13 @@ if (!authdocHtmlResponse.ok) {
 
 const authdocHtml = await authdocHtmlResponse.text()
 
-const openapiDocument = YAML.parse(openapiYaml)
+const openapiDocument = removeHiddenOperations(YAML.parse(openapiYaml))
+const filteredOpenapiYaml = YAML.stringify(openapiDocument)
 const openapiIndex = buildOpenApiIndex(openapiDocument)
 const authdocBundle = buildAuthdocBundle(authdocHtml)
 
 await Promise.all([
-  fs.writeFile(path.join(generatedDir, 'openapi.yaml'), openapiYaml),
+  fs.writeFile(path.join(generatedDir, 'openapi.yaml'), filteredOpenapiYaml),
   fs.writeFile(
     path.join(generatedDir, 'openapi-index.json'),
     JSON.stringify(openapiIndex, null, 2),
@@ -59,6 +60,50 @@ await Promise.all([
 ])
 
 console.log(`Generated ChurchTools assets in ${generatedDir}`)
+
+function removeHiddenOperations(openapiDocument) {
+  const paths = openapiDocument?.paths ?? {}
+  const filteredPaths = {}
+
+  for (const [pathName, pathItem] of Object.entries(paths)) {
+    const nextPathItem = {}
+
+    for (const [key, value] of Object.entries(pathItem ?? {})) {
+      if (!HTTP_METHODS.includes(key)) {
+        nextPathItem[key] = value
+        continue
+      }
+
+      if (!isHiddenOperation(pathName, value)) {
+        nextPathItem[key] = value
+      }
+    }
+
+    const hasOperation = HTTP_METHODS.some((method) => nextPathItem[method])
+
+    if (hasOperation) {
+      filteredPaths[pathName] = nextPathItem
+    }
+  }
+
+  return {
+    ...openapiDocument,
+    paths: filteredPaths,
+    tags: Array.isArray(openapiDocument?.tags)
+      ? openapiDocument.tags.filter((tag) => normalizeInlineText(tag?.name) !== 'Hidden')
+      : [],
+  }
+}
+
+function isHiddenOperation(pathName, operation) {
+  if (String(pathName).includes('/hidden')) {
+    return true
+  }
+
+  return Array.isArray(operation?.tags)
+    ? operation.tags.some((tag) => normalizeInlineText(tag) === 'Hidden')
+    : false
+}
 
 function buildOpenApiIndex(openapiDocument) {
   const paths = openapiDocument?.paths ?? {}
