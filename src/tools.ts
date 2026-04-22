@@ -5,6 +5,7 @@ import { ChurchToolsAcademyClient } from './academy.js'
 import { ChurchToolsApiClient } from './churchtools.js'
 import { asTextResult } from './format.js'
 import { normalizeText, scoreText } from './search.js'
+import { registerCalendarAppointmentTools } from './tools/calendarAppointments.js'
 import type { DocsBundle, ServerConfig } from './types.js'
 
 export function registerTools(
@@ -54,6 +55,8 @@ export function registerTools(
         }),
       ),
   )
+
+  registerCalendarAppointmentTools(server, apiClient)
 
   server.registerTool(
     'churchtools_search_api',

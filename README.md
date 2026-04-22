@@ -3,6 +3,7 @@
 An MCP server for ChurchTools that bundles ChurchTools API documentation at build time and exposes tools for:
 
 - querying a configured ChurchTools instance with a login token
+- creating ChurchTools calendar appointments with explicit calendar selection
 - searching the bundled OpenAPI spec and inspecting operations
 - searching bundled ChurchTools internal rights documentation
 - searching ChurchTools Academy and reading Academy articles
@@ -13,6 +14,7 @@ An MCP server for ChurchTools that bundles ChurchTools API documentation at buil
 - Build-time ingestion of `../churchtools/docs/openApi/openapi.yaml`
 - Build-time download of `https://academy-assets.church.tools/system/runtime/authdoc.html`
 - Live API calls against a configured ChurchTools instance using `Authorization: Login <token>`
+- Calendar appointment creation that asks which ChurchTools calendar to use when no `calendarId` is supplied
 - Live ChurchTools Academy search via BetterDocs
 - Static MCP resources for bundled docs and server configuration
 - Prompt templates that act like reusable ChurchTools investigation skills
@@ -113,6 +115,7 @@ CHURCHTOOLS_AUTHDOC_URL=https://academy-assets.church.tools/system/runtime/authd
 ### Tools
 
 - `churchtools_api_request`
+- `churchtools_create_calendar_appointment`
 - `churchtools_search_api`
 - `churchtools_get_api_operation`
 - `churchtools_search_rights`
