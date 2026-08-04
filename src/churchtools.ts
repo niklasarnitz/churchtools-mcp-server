@@ -58,7 +58,10 @@ export class ChurchToolsApiClient {
     const rawText = await response.text()
     const parsedBody = parseResponseBody(rawText, contentType)
     const responseBody = this.config.anonymizePersonalData
-      ? anonymizeResponseBody(parsedBody, contentType)
+      ? anonymizeResponseBody(parsedBody, contentType, {
+          anonymizePostalCodes: this.config.anonymizePostalCodes,
+          anonymizeFinanceAmounts: this.config.anonymizeFinanceAmounts,
+        })
       : parsedBody
     const maxCharacters = args.maxResponseCharacters ?? 120_000
     const serializedBody =
@@ -80,6 +83,10 @@ export class ChurchToolsApiClient {
       method,
       anonymization: {
         enabled: this.config.anonymizePersonalData,
+        postalCodesAnonymized:
+          this.config.anonymizePersonalData && this.config.anonymizePostalCodes,
+        financeAmountsAnonymized:
+          this.config.anonymizePersonalData && this.config.anonymizeFinanceAmounts,
         note: this.config.anonymizePersonalData
           ? 'Personenbezogene Daten wurden auf MCP-Ebene anonymisiert, bevor diese Antwort an das Modell weitergegeben wurde.'
           : 'Personenbezogene Daten werden unveraendert an das Modell weitergegeben, weil die MCP-Anonymisierung deaktiviert ist.',
@@ -169,8 +176,12 @@ function parseResponseBody(rawText: string, contentType: string): unknown {
   return rawText
 }
 
-function anonymizeResponseBody(parsedBody: unknown, contentType: string): unknown {
+function anonymizeResponseBody(
+  parsedBody: unknown,
+  contentType: string,
+  options?: { anonymizePostalCodes?: boolean; anonymizeFinanceAmounts?: boolean },
+): unknown {
   return typeof parsedBody === 'string'
     ? anonymizeNonJsonResponseBody(contentType)
-    : anonymizeChurchToolsData(parsedBody)
+    : anonymizeChurchToolsData(parsedBody, options)
 }

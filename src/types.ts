@@ -4,6 +4,8 @@ export interface ServerConfig {
   loginToken: string
   academyLocale: string
   anonymizePersonalData: boolean
+  anonymizePostalCodes: boolean
+  anonymizeFinanceAmounts: boolean
 }
 
 export interface OpenApiOperationRecord {

@@ -28,8 +28,10 @@ The server reads its configuration from environment variables:
 - `CHURCHTOOLS_LOGIN_TOKEN` - a ChurchTools login token used as `Authorization: Login <token>`
 - `CHURCHTOOLS_ACADEMY_LOCALE` - optional, defaults to `de`
 - `CHURCHTOOLS_ANONYMIZE_PERSONAL_DATA` - optional, defaults to `true`; set to `false` to pass live API responses through without anonymizing person and address data
+- `CHURCHTOOLS_ANONYMIZE_POSTAL_CODES` - optional, defaults to `true`; set to `false` to preserve original postal codes (`zip`, `plz`, `postalCode`) for geographic analysis while anonymizing names and street addresses
+- `CHURCHTOOLS_ANONYMIZE_FINANCE_AMOUNTS` - optional, defaults to `true`; set to `false` to preserve numeric financial amounts (`amount`, `balance`, `budget`) for accounting and budget analysis while anonymizing donator names and notes
 
-When anonymization is enabled, live `churchtools_api_request` responses are sanitized on the MCP layer before they are returned to the model. The sanitizer targets ChurchTools person and address payloads, including `Person`, `DomainObjectPerson`, `DomainObjectExternalPerson`, `DomainObjectGroupMembership`, `Address`, and `AddressSearchResult`-style structures.
+When anonymization is enabled, live `churchtools_api_request` responses are sanitized on the MCP layer before they are returned to the model. The sanitizer targets ChurchTools person, address, and finance payloads. Sensitive credential keys (passwords, tokens, secrets) are always redacted regardless of settings.
 
 ## Privacy Disclaimer
 
@@ -63,7 +65,9 @@ npm run churchtools-mcp-server
         "CHURCHTOOLS_BASE_URL": "https://example.church.tools",
         "CHURCHTOOLS_LOGIN_TOKEN": "your-login-token",
         "CHURCHTOOLS_ACADEMY_LOCALE": "de",
-        "CHURCHTOOLS_ANONYMIZE_PERSONAL_DATA": "true"
+        "CHURCHTOOLS_ANONYMIZE_PERSONAL_DATA": "true",
+        "CHURCHTOOLS_ANONYMIZE_POSTAL_CODES": "true",
+        "CHURCHTOOLS_ANONYMIZE_FINANCE_AMOUNTS": "true"
       }
     }
   }

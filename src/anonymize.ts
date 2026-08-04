@@ -1,10 +1,11 @@
-type ContextKind = 'person' | 'address' | 'finance' | null
+type ContextKind = 'person' | 'address' | 'finance' | 'setting' | null
 
 interface AnonymizationContext {
   kind: ContextKind
   personIndex?: number
   addressIndex?: number
   financeIndex?: number
+  settingIndex?: number
 }
 
 const PERSON_DOMAIN_TYPES = new Set([
@@ -30,6 +31,13 @@ const PERSON_NAME_KEYS = new Set([
   'spitzname',
   'titel',
   'initialen',
+  'personName',
+  'person_name',
+  'personname',
+  'fullname',
+  'full_name',
+  'simulatePersonName',
+  'simulate_person_name',
 ])
 
 const PERSON_EMAIL_KEYS = new Set([
@@ -124,6 +132,9 @@ const PERSON_PRESERVE_STRING_KEYS = new Set([
   'groupMemberRoleName',
   'role',
   'membershipStatus',
+  'level',
+  'logLevel',
+  'logType',
 ])
 
 const ADDRESS_LOCATION_KEYS = new Set([
@@ -138,6 +149,14 @@ const ADDRESS_LOCATION_KEYS = new Set([
   'postalcode',
   'street',
   'zip',
+])
+
+const POSTAL_CODE_KEYS = new Set([
+  'zip',
+  'plz',
+  'postalcode',
+  'postalCode',
+  'postal_code',
 ])
 
 const ADDRESS_URL_KEYS = new Set(['markerUrl'])
@@ -203,8 +222,31 @@ const FINANCE_PRESERVE_STRING_KEYS = new Set([
   'name',
 ])
 
-export function anonymizeChurchToolsData(value: unknown): unknown {
-  return new ChurchToolsDataAnonymizer().anonymize(value, { kind: null })
+const SETTING_SIGNATURE_KEYS = new Set([
+  'signature',
+  'signatur',
+  'emailsignature',
+  'mailsignature',
+  'mail_signature',
+  'email_signature',
+  'usersignature',
+  'user_signature',
+  'signaturetext',
+  'signature_text',
+  'personsignature',
+])
+
+export interface AnonymizationOptions {
+  anonymizePersonalData?: boolean
+  anonymizePostalCodes?: boolean
+  anonymizeFinanceAmounts?: boolean
+}
+
+export function anonymizeChurchToolsData(
+  value: unknown,
+  options?: AnonymizationOptions,
+): unknown {
+  return new ChurchToolsDataAnonymizer(options).anonymize(value, { kind: null })
 }
 
 export function anonymizeNonJsonResponseBody(contentType: string): string {
@@ -212,15 +254,27 @@ export function anonymizeNonJsonResponseBody(contentType: string): string {
 }
 
 class ChurchToolsDataAnonymizer {
+  private readonly options: Required<AnonymizationOptions>
   private readonly personAliases = new Map<string, number>()
   private readonly addressAliases = new Map<string, number>()
   private readonly financeAliases = new Map<string, number>()
+  private readonly settingAliases = new Map<string, number>()
   private nextPersonIndex = 1
   private nextAddressIndex = 1
   private nextFinanceIndex = 1
+  private nextSettingIndex = 1
   private nextFallbackPersonIndex = 1
   private nextFallbackAddressIndex = 1
   private nextFallbackFinanceIndex = 1
+  private nextFallbackSettingIndex = 1
+
+  constructor(options?: AnonymizationOptions) {
+    this.options = {
+      anonymizePersonalData: options?.anonymizePersonalData ?? true,
+      anonymizePostalCodes: options?.anonymizePostalCodes ?? true,
+      anonymizeFinanceAmounts: options?.anonymizeFinanceAmounts ?? true,
+    }
+  }
 
   anonymize(value: unknown, parentContext: AnonymizationContext): unknown {
     if (Array.isArray(value)) {
@@ -232,6 +286,7 @@ class ChurchToolsDataAnonymizer {
     }
 
     const context = this.resolveContext(value, parentContext)
+    const settingKeyName = getSettingKeyName(value)
     const anonymized: Record<string, unknown> = {}
 
     for (const [key, entry] of Object.entries(value)) {
@@ -240,7 +295,8 @@ class ChurchToolsDataAnonymizer {
         continue
       }
 
-      anonymized[key] = this.anonymizePrimitive(key, entry, context)
+      const effectiveKey = key === 'value' && settingKeyName ? settingKeyName : key
+      anonymized[key] = this.anonymizePrimitive(effectiveKey, entry, context, value)
     }
 
     return anonymized
@@ -275,18 +331,26 @@ class ChurchToolsDataAnonymizer {
       }
     }
 
+    if (isSettingLikeRecord(value)) {
+      return {
+        kind: 'setting',
+        settingIndex: this.getSettingIndex(value),
+      }
+    }
+
     return parentContext
   }
 
   private getPersonIndex(value: Record<string, unknown>): number {
     const aliasKeys = compact([
       buildDomainAlias(value),
-      buildNumberAlias('id', value.id),
-      buildNumberAlias('person', value.personId),
-      buildNumericLikeAlias('id', value.domainIdentifier),
+      getPersonIdAlias(value),
+      buildNumericLikeAlias('person', value.domainIdentifier),
       buildStringAlias('guid', value.guid),
       buildStringAlias('email', value.email),
       buildNameAlias(value.firstName, value.lastName),
+      buildStringAlias('personName', value.personName),
+      buildStringAlias('person_name', value.person_name),
     ])
 
     if (aliasKeys.length === 0) {
@@ -330,10 +394,26 @@ class ChurchToolsDataAnonymizer {
     return getOrCreateSharedAlias(this.financeAliases, aliasKeys, () => this.nextFinanceIndex++)
   }
 
+  private getSettingIndex(value: Record<string, unknown>): number {
+    const settingKey = getSettingKeyName(value)
+    const aliasKeys = compact([
+      buildNumberAlias('id', value.id),
+      buildNumberAlias('person', value.personId),
+      settingKey ? `setting:${settingKey}` : null,
+    ])
+
+    if (aliasKeys.length === 0) {
+      return this.nextFallbackSettingIndex++
+    }
+
+    return getOrCreateSharedAlias(this.settingAliases, aliasKeys, () => this.nextSettingIndex++)
+  }
+
   private anonymizePrimitive(
     key: string | undefined,
     value: unknown,
     context: AnonymizationContext,
+    record?: Record<string, unknown>,
   ): unknown {
     if (value === null || value === undefined) {
       return value
@@ -345,13 +425,29 @@ class ChurchToolsDataAnonymizer {
       return globalMatch.value
     }
 
+    if (key && typeof value === 'string') {
+      const lowerKey = key.toLowerCase()
+
+      if (
+        SETTING_SIGNATURE_KEYS.has(key) ||
+        SETTING_SIGNATURE_KEYS.has(lowerKey) ||
+        lowerKey.includes('signature') ||
+        lowerKey.includes('signatur')
+      ) {
+        const index = context.settingIndex ?? context.personIndex ?? 1
+        return `Anonymized signature ${index}`
+      }
+    }
+
     if (context.kind === null) {
-      return value
+      return typeof value === 'string' && !PERSON_EMAIL_KEYS.has(key ?? '')
+        ? sanitizeEmbeddedEmails(value)
+        : value
     }
 
     if (typeof value === 'string') {
       if (context.kind === 'person') {
-        return this.anonymizePersonString(key, value, context.personIndex ?? 1)
+        return this.anonymizePersonString(key, value, context.personIndex ?? 1, record)
       }
 
       if (context.kind === 'address') {
@@ -376,7 +472,12 @@ class ChurchToolsDataAnonymizer {
     return value
   }
 
-  private anonymizePersonString(key: string | undefined, value: string, index: number): string {
+  private anonymizePersonString(
+    key: string | undefined,
+    value: string,
+    index: number,
+    record?: Record<string, unknown>,
+  ): string {
     if (!key) {
       return `Anonymized person value ${index}`
     }
@@ -386,6 +487,24 @@ class ChurchToolsDataAnonymizer {
     }
 
     if (PERSON_NAME_KEYS.has(key)) {
+      if (
+        (key === 'personName' || key === 'person_name' || key === 'personname') &&
+        value === 'System'
+      ) {
+        return 'System'
+      }
+
+      if (
+        (key === 'simulatePersonName' || key === 'simulate_person_name') &&
+        record &&
+        typeof record.simulatePersonId === 'number'
+      ) {
+        const simIndex = this.personAliases.get(`person:${record.simulatePersonId}`)
+        if (simIndex !== undefined) {
+          return personNameValue(key, simIndex)
+        }
+      }
+
       return personNameValue(key, index)
     }
 
@@ -424,6 +543,9 @@ class ChurchToolsDataAnonymizer {
     }
 
     if (PERSON_LOCATION_KEYS.has(key)) {
+      if (this.options.anonymizePostalCodes === false && POSTAL_CODE_KEYS.has(key)) {
+        return value
+      }
       return addressValue(key, index)
     }
 
@@ -464,6 +586,9 @@ class ChurchToolsDataAnonymizer {
     }
 
     if (ADDRESS_LOCATION_KEYS.has(key)) {
+      if (this.options.anonymizePostalCodes === false && POSTAL_CODE_KEYS.has(key)) {
+        return value
+      }
       return addressValue(key, index)
     }
 
@@ -504,7 +629,16 @@ class ChurchToolsDataAnonymizer {
     }
 
     if (FINANCE_TEXT_KEYS.has(key)) {
+      if (this.options.anonymizePostalCodes === false && POSTAL_CODE_KEYS.has(key)) {
+        return value
+      }
       return financeTextValue(key, index)
+    }
+
+    if (FINANCE_AMOUNT_KEYS.has(key)) {
+      if (this.options.anonymizeFinanceAmounts === false) {
+        return value
+      }
     }
 
     if (FINANCE_DATE_KEYS.has(key) || key.toLowerCase().includes('date')) {
@@ -520,6 +654,9 @@ class ChurchToolsDataAnonymizer {
     }
 
     if (FINANCE_AMOUNT_KEYS.has(key)) {
+      if (this.options.anonymizeFinanceAmounts === false) {
+        return value
+      }
       return syntheticFinanceAmount(index)
     }
 
@@ -528,6 +665,10 @@ class ChurchToolsDataAnonymizer {
 }
 
 function isPersonLikeRecord(value: Record<string, unknown>): boolean {
+  if (isFinanceLikeRecord(value)) {
+    return false
+  }
+
   if (typeof value.domainType === 'string' && PERSON_DOMAIN_TYPES.has(value.domainType)) {
     return true
   }
@@ -540,15 +681,35 @@ function isPersonLikeRecord(value: Record<string, unknown>): boolean {
     typeof value.firstName === 'string' ||
     typeof value.lastName === 'string' ||
     typeof value.vorname === 'string' ||
-    typeof value.nachname === 'string'
+    typeof value.nachname === 'string' ||
+    typeof value.personName === 'string' ||
+    typeof value.person_name === 'string' ||
+    typeof value.simulatePersonName === 'string'
 
-  if (hasName && 'id' in value) {
+  if (
+    hasName &&
+    ('id' in value ||
+      'personId' in value ||
+      'guid' in value ||
+      'email' in value ||
+      'imageUrl' in value ||
+      'message' in value ||
+      'date' in value ||
+      'datum' in value)
+  ) {
     return true
   }
 
   if (
-    hasName &&
-    ('personId' in value || 'guid' in value || 'email' in value || 'imageUrl' in value)
+    ('message' in value || 'logMessage' in value) &&
+    ('personId' in value ||
+      'person' in value ||
+      'personName' in value ||
+      'simulatePerson' in value ||
+      'simulatePersonId' in value ||
+      'level' in value ||
+      'domainType' in value ||
+      'domainId' in value)
   ) {
     return true
   }
@@ -650,6 +811,32 @@ function shouldInheritPersonContext(
   )
 }
 
+function isSettingLikeRecord(value: Record<string, unknown>): boolean {
+  if ('module' in value && ('attribute' in value || 'key' in value || 'settingKey' in value)) {
+    return true
+  }
+
+  if ('settingKey' in value || 'attribute' in value) {
+    return true
+  }
+
+  return false
+}
+
+function getSettingKeyName(value: Record<string, unknown>): string | null {
+  if (!('value' in value) || !isSettingLikeRecord(value)) {
+    return null
+  }
+
+  const candidate = value.attribute ?? value.settingKey ?? value.key ?? value.name
+
+  if (typeof candidate === 'string' && candidate.length > 0) {
+    return candidate
+  }
+
+  return null
+}
+
 function anonymizeGlobalSensitivePrimitive(
   key: string | undefined,
   value: unknown,
@@ -661,13 +848,32 @@ function anonymizeGlobalSensitivePrimitive(
   const normalizedKey = key.toLowerCase()
 
   if (
+    typeof value === 'boolean' &&
+    (normalizedKey.endsWith('enabled') ||
+      normalizedKey.endsWith('active') ||
+      normalizedKey.endsWith('required') ||
+      normalizedKey.startsWith('is') ||
+      normalizedKey.startsWith('has'))
+  ) {
+    return { matched: false, value }
+  }
+
+  if (
     normalizedKey === 'password' ||
     normalizedKey.endsWith('password') ||
+    normalizedKey === 'passcode' ||
+    normalizedKey === 'pin' ||
     normalizedKey === 'token' ||
     normalizedKey.endsWith('token') ||
-    normalizedKey === 'clientsecret' ||
-    normalizedKey.endsWith('secret') ||
-    normalizedKey.includes('apikey')
+    normalizedKey.includes('secret') ||
+    normalizedKey.includes('apikey') ||
+    normalizedKey.includes('api_key') ||
+    normalizedKey.includes('2fa') ||
+    normalizedKey.includes('twofactor') ||
+    normalizedKey.includes('totp') ||
+    normalizedKey.includes('mfa') ||
+    normalizedKey.includes('privatekey') ||
+    normalizedKey.includes('private_key')
   ) {
     return {
       matched: true,
@@ -726,6 +932,23 @@ function getOrCreateSharedAlias(
 
 function compact(values: Array<string | null>): string[] {
   return values.filter((value): value is string => value !== null)
+}
+
+function getPersonIdAlias(value: Record<string, unknown>): string | null {
+  if (typeof value.personId === 'number' && value.personId > 0) {
+    return `person:${value.personId}`
+  }
+
+  if (
+    typeof value.id === 'number' &&
+    value.id > 0 &&
+    !('message' in value) &&
+    !('logMessage' in value)
+  ) {
+    return `person:${value.id}`
+  }
+
+  return null
 }
 
 function buildDomainAlias(value: Record<string, unknown>): string | null {
@@ -798,6 +1021,18 @@ function personNameValue(key: string, index: number): string {
 
   if (key === 'title' || key === 'titel') {
     return `Person ${index}`
+  }
+
+  if (
+    key === 'personName' ||
+    key === 'person_name' ||
+    key === 'personname' ||
+    key === 'fullname' ||
+    key === 'full_name' ||
+    key === 'simulatePersonName' ||
+    key === 'simulate_person_name'
+  ) {
+    return `Person${index} Alias${index}`
   }
 
   return `Anonymized ${key} ${index}`
@@ -902,4 +1137,10 @@ function syntheticCoordinate(index: number, kind: 'latitude' | 'longitude'): num
 
 function syntheticFinanceAmount(index: number): number {
   return 10_000 + index * 111
+}
+
+const EMBEDDED_EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g
+
+function sanitizeEmbeddedEmails(text: string): string {
+  return text.replace(EMBEDDED_EMAIL_REGEX, '[redacted email]')
 }

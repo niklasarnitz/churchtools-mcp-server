@@ -331,3 +331,251 @@ test('anonymizes group member history and custom fields in current and previous 
   assert.equal(entry.previous.fields.geburtsdatum, '2000-01-01')
   assert.equal(entry.previous.fields.custom_note, 'Anonymized custom_note 1')
 })
+
+test('anonymizes settings payloads with nested module maps and setting item records', () => {
+  const nestedPayload = {
+    data: {
+      churchcore: {
+        twoFactorSecret: 'JBSWY3DPEHPK3PXP',
+        twoFactorEnabled: true,
+        theme: 'dark',
+      },
+      churchdb: {
+        signature: 'Mit freundlichen Grüßen, Max Mustermann\nPastor',
+        exportFormat: 'pdf',
+      },
+    },
+  }
+
+  const anonymizedNested = anonymizeChurchToolsData(nestedPayload) as {
+    data: {
+      churchcore: {
+        twoFactorSecret: string
+        twoFactorEnabled: boolean
+        theme: string
+      }
+      churchdb: {
+        signature: string
+        exportFormat: string
+      }
+    }
+  }
+
+  assert.equal(
+    anonymizedNested.data.churchcore.twoFactorSecret,
+    '[redacted twoFactorSecret]',
+  )
+  assert.equal(anonymizedNested.data.churchcore.twoFactorEnabled, true)
+  assert.equal(anonymizedNested.data.churchcore.theme, 'dark')
+  assert.equal(anonymizedNested.data.churchdb.signature, 'Anonymized signature 1')
+  assert.equal(anonymizedNested.data.churchdb.exportFormat, 'pdf')
+
+  const arrayPayload = {
+    data: [
+      {
+        module: 'churchcore',
+        attribute: 'twoFactorSecret',
+        value: 'JBSWY3DPEHPK3PXP',
+      },
+      {
+        module: 'churchdb',
+        attribute: 'signature',
+        value: 'Mit freundlichen Grüßen, Erika Mustermann',
+      },
+    ],
+  }
+
+  const anonymizedArray = anonymizeChurchToolsData(arrayPayload) as {
+    data: Array<{
+      module: string
+      attribute: string
+      value: string
+    }>
+  }
+
+  assert.equal(anonymizedArray.data[0]?.attribute, 'twoFactorSecret')
+  assert.equal(anonymizedArray.data[0]?.value, '[redacted twoFactorSecret]')
+  assert.equal(anonymizedArray.data[1]?.attribute, 'signature')
+  assert.equal(anonymizedArray.data[1]?.value, 'Anonymized signature 2')
+})
+
+test('anonymizes log entry payloads from /logs including personName, message, and simulated users', () => {
+  const payload = {
+    data: [
+      {
+        id: 1001,
+        date: '2024-05-01T10:00:00Z',
+        domainId: 42,
+        domainType: 'person',
+        level: 3,
+        message: 'User max.mustermann@example.com updated profile details',
+        personId: 42,
+        personName: 'Max Mustermann',
+        person: {
+          id: 42,
+          firstName: 'Max',
+          lastName: 'Mustermann',
+          email: 'max.mustermann@example.com',
+        },
+      },
+      {
+        id: 1002,
+        date: '2024-05-01T10:05:00Z',
+        domainId: 5,
+        domainType: 'group',
+        level: 2,
+        message: 'Admin erika@example.com changed group status for member 42',
+        personId: 99,
+        personName: 'Erika Mustermann',
+        simulatePersonId: 42,
+        simulatePersonName: 'Max Mustermann',
+        simulatePerson: {
+          id: 42,
+          firstName: 'Max',
+          lastName: 'Mustermann',
+        },
+      },
+      {
+        id: 1003,
+        date: '2024-05-01T10:10:00Z',
+        domainId: 1,
+        domainType: 'system',
+        level: 1,
+        message: 'Automatic cleanup executed by system cronjob',
+        personId: -1,
+        personName: 'System',
+        person: null,
+      },
+    ],
+  }
+
+  const anonymized = anonymizeChurchToolsData(payload) as {
+    data: Array<{
+      id: number
+      date: string
+      domainId: number
+      domainType: string
+      level: number
+      message: string
+      personId: number
+      personName: string
+      person: {
+        id: number
+        firstName: string
+        lastName: string
+        email?: string
+      } | null
+      simulatePersonId?: number
+      simulatePersonName?: string
+      simulatePerson?: {
+        id: number
+        firstName: string
+        lastName: string
+      } | null
+    }>
+  }
+
+  const entry1 = anonymized.data[0]
+  assert.ok(entry1)
+  assert.equal(entry1.id, 1001)
+  assert.equal(entry1.personId, 42)
+  assert.equal(entry1.personName, 'Person1 Alias1')
+  assert.equal(entry1.person?.firstName, 'Person1')
+  assert.equal(entry1.person?.lastName, 'Alias1')
+  assert.equal(entry1.person?.email, 'person1@example.invalid')
+  assert.equal(entry1.message, 'Anonymized message 1')
+
+  const entry2 = anonymized.data[1]
+  assert.ok(entry2)
+  assert.equal(entry2.id, 1002)
+  assert.equal(entry2.personId, 99)
+  assert.equal(entry2.personName, 'Person2 Alias2')
+  assert.equal(entry2.simulatePersonId, 42)
+  assert.equal(entry2.simulatePersonName, 'Person1 Alias1')
+  assert.equal(entry2.simulatePerson?.firstName, 'Person1')
+  assert.equal(entry2.simulatePerson?.lastName, 'Alias1')
+  assert.equal(entry2.message, 'Anonymized message 2')
+
+  const entry3 = anonymized.data[2]
+  assert.ok(entry3)
+  assert.equal(entry3.id, 1003)
+  assert.equal(entry3.personId, -1)
+  assert.equal(entry3.personName, 'System')
+  assert.equal(entry3.person, null)
+})
+
+test('sanitizes embedded email addresses in unclassified strings', () => {
+  const payload = {
+    customNotice: 'Contact support at support@example.com for further questions',
+  }
+
+  const anonymized = anonymizeChurchToolsData(payload) as {
+    customNotice: string
+  }
+
+  assert.equal(
+    anonymized.customNotice,
+    'Contact support at [redacted email] for further questions',
+  )
+})
+
+test('respects anonymizePostalCodes: false by preserving postal codes while anonymizing address details', () => {
+  const payload = {
+    person: {
+      id: 1,
+      firstName: 'Maria',
+      lastName: 'Muster',
+      street: 'Hauptstraße 12',
+      zip: '70173',
+      city: 'Stuttgart',
+    },
+    address: {
+      name: 'Büro',
+      postalcode: '10115',
+      street: 'Friedrichstraße 1',
+      country: 'DE',
+    },
+  }
+
+  const anonymized = anonymizeChurchToolsData(payload, {
+    anonymizePostalCodes: false,
+  }) as {
+    person: { firstName: string; zip: string; street: string; city: string }
+    address: { postalcode: string; street: string }
+  }
+
+  assert.equal(anonymized.person.firstName, 'Person1')
+  assert.equal(anonymized.person.zip, '70173')
+  assert.equal(anonymized.person.street, '1 Example Street')
+  assert.equal(anonymized.address.postalcode, '10115')
+})
+
+test('respects anonymizeFinanceAmounts: false by preserving numeric amounts while anonymizing notes', () => {
+  const payload = {
+    transaction: {
+      amount: 450.75,
+      balance: 1200.5,
+      documentDate: '2024-01-01',
+      documentNumber: 'DOC-100',
+      note: 'Monatsbeitrag',
+      donator: {
+        id: 1,
+        firstName: 'Max',
+        lastName: 'Mustermann',
+      },
+    },
+  }
+
+  const anonymized = anonymizeChurchToolsData(payload, {
+    anonymizeFinanceAmounts: false,
+  }) as {
+    transaction: { amount: number; balance: number; note: string; donator: { firstName: string } }
+  }
+
+  assert.equal(anonymized.transaction.amount, 450.75)
+  assert.equal(anonymized.transaction.balance, 1200.5)
+  assert.equal(anonymized.transaction.note, 'Anonymized note 1')
+  assert.equal(anonymized.transaction.donator.firstName, 'Person1')
+})
+
+
