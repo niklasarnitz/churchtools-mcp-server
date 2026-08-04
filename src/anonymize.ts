@@ -7,7 +7,15 @@ interface AnonymizationContext {
   financeIndex?: number
 }
 
-const PERSON_DOMAIN_TYPES = new Set(['person', 'externalPerson', 'group_membership'])
+const PERSON_DOMAIN_TYPES = new Set([
+  'person',
+  'externalPerson',
+  'group_membership',
+  'group_member',
+  'group_member_history',
+  'group_membership_history',
+  'person_history',
+])
 
 const PERSON_NAME_KEYS = new Set([
   'firstName',
@@ -16,11 +24,33 @@ const PERSON_NAME_KEYS = new Set([
   'nickname',
   'title',
   'initials',
+  'vorname',
+  'nachname',
+  'geburtsname',
+  'spitzname',
+  'titel',
+  'initialen',
 ])
 
-const PERSON_EMAIL_KEYS = new Set(['email'])
+const PERSON_EMAIL_KEYS = new Set([
+  'email',
+  'emailadresse',
+  'mail',
+  'e-mail',
+])
 
-const PERSON_PHONE_KEYS = new Set(['mobile', 'phonePrivate', 'phoneWork', 'fax'])
+const PERSON_PHONE_KEYS = new Set([
+  'mobile',
+  'phonePrivate',
+  'phoneWork',
+  'fax',
+  'telefonhandy',
+  'telefonprivat',
+  'telefongeschaeftlich',
+  'handy',
+  'telefon',
+  'phone',
+])
 
 const PERSON_IMAGE_KEYS = new Set(['image', 'imageUrl', 'familyImageUrl'])
 
@@ -41,6 +71,14 @@ const PERSON_DATE_KEYS = new Set([
   'privacyPolicyAgreementDate',
   'updatedAt',
   'weddingDate',
+  'geburtsdatum',
+  'taufdatum',
+  'eintrittsdatum',
+  'austrittsdatum',
+  'hochzeitsdatum',
+  'sterbedatum',
+  'erstkontakt',
+  'datum',
 ])
 
 const PERSON_LOCATION_KEYS = new Set([
@@ -57,6 +95,15 @@ const PERSON_LOCATION_KEYS = new Set([
   'placeOfBaptism',
   'street',
   'zip',
+  'strasse',
+  'plz',
+  'ort',
+  'stadt',
+  'land',
+  'hausnummer',
+  'adresszusatz',
+  'geburtsort',
+  'taufort',
 ])
 
 const PERSON_PRESERVE_STRING_KEYS = new Set([
@@ -70,6 +117,13 @@ const PERSON_PRESERVE_STRING_KEYS = new Set([
   'icon',
   'module',
   'relationshipName',
+  'groupMemberStatus',
+  'groupMemberStatusId',
+  'status',
+  'roleName',
+  'groupMemberRoleName',
+  'role',
+  'membershipStatus',
 ])
 
 const ADDRESS_LOCATION_KEYS = new Set([
@@ -335,11 +389,20 @@ class ChurchToolsDataAnonymizer {
       return personNameValue(key, index)
     }
 
-    if (PERSON_EMAIL_KEYS.has(key)) {
+    const lowerKey = key.toLowerCase()
+
+    if (PERSON_EMAIL_KEYS.has(key) || lowerKey.includes('email') || lowerKey === 'mail') {
       return `person${index}@example.invalid`
     }
 
-    if (PERSON_PHONE_KEYS.has(key) || key.toLowerCase().includes('phone')) {
+    if (
+      PERSON_PHONE_KEYS.has(key) ||
+      lowerKey.includes('phone') ||
+      lowerKey.includes('telefon') ||
+      lowerKey.includes('handy') ||
+      lowerKey.includes('mobile') ||
+      lowerKey.includes('fax')
+    ) {
       return syntheticPhone(index)
     }
 
@@ -351,7 +414,12 @@ class ChurchToolsDataAnonymizer {
       return syntheticIdentifier(key, index)
     }
 
-    if (PERSON_DATE_KEYS.has(key) || key.toLowerCase().includes('date')) {
+    if (
+      PERSON_DATE_KEYS.has(key) ||
+      lowerKey.includes('date') ||
+      lowerKey.includes('datum') ||
+      lowerKey.includes('birthday')
+    ) {
       return syntheticDate(value, index)
     }
 
@@ -468,13 +536,47 @@ function isPersonLikeRecord(value: Record<string, unknown>): boolean {
     return true
   }
 
-  if ((typeof value.firstName === 'string' || typeof value.lastName === 'string') && 'id' in value) {
+  const hasName =
+    typeof value.firstName === 'string' ||
+    typeof value.lastName === 'string' ||
+    typeof value.vorname === 'string' ||
+    typeof value.nachname === 'string'
+
+  if (hasName && 'id' in value) {
     return true
   }
 
   if (
-    (typeof value.firstName === 'string' || typeof value.lastName === 'string') &&
+    hasName &&
     ('personId' in value || 'guid' in value || 'email' in value || 'imageUrl' in value)
+  ) {
+    return true
+  }
+
+  if ('current' in value && 'previous' in value) {
+    return true
+  }
+
+  if (
+    ('personId' in value || 'person' in value) &&
+    ('groupId' in value ||
+      'groupMemberId' in value ||
+      'memberId' in value ||
+      'current' in value ||
+      'previous' in value ||
+      'groupMemberStatus' in value ||
+      'groupMemberRoleId' in value)
+  ) {
+    return true
+  }
+
+  if ('groupMemberStatus' in value || 'groupMemberRoleId' in value) {
+    return true
+  }
+
+  if (
+    'fields' in value &&
+    ('personId' in value || 'groupId' in value || 'groupMemberId' in value)
   ) {
     return true
   }
@@ -532,8 +634,15 @@ function shouldInheritPersonContext(
   value: Record<string, unknown>,
   parentContext: AnonymizationContext,
 ): boolean {
+  if (parentContext.kind !== 'person') {
+    return false
+  }
+
+  if ('current' in value || 'previous' in value || 'fields' in value) {
+    return true
+  }
+
   return (
-    parentContext.kind === 'person' &&
     !('id' in value) &&
     !('personId' in value) &&
     !('domainIdentifier' in value) &&
@@ -675,27 +784,19 @@ function numberAliasPart(value: unknown): string | null {
 }
 
 function personNameValue(key: string, index: number): string {
-  if (key === 'firstName') {
+  if (key === 'firstName' || key === 'vorname') {
     return `Person${index}`
   }
 
-  if (key === 'lastName') {
+  if (key === 'lastName' || key === 'nachname' || key === 'birthName' || key === 'geburtsname') {
     return `Alias${index}`
   }
 
-  if (key === 'birthName') {
-    return `Alias${index}`
-  }
-
-  if (key === 'nickname') {
+  if (key === 'nickname' || key === 'spitzname' || key === 'initials' || key === 'initialen') {
     return `P${index}`
   }
 
-  if (key === 'initials') {
-    return `P${index}`
-  }
-
-  if (key === 'title') {
+  if (key === 'title' || key === 'titel') {
     return `Person ${index}`
   }
 

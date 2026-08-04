@@ -251,3 +251,83 @@ test('anonymizes finance payloads and credential-like fields', () => {
   assert.equal(anonymized.credentials.clientSecret, '[redacted clientSecret]')
   assert.equal(anonymized.credentials.password, '[redacted password]')
 })
+
+test('anonymizes group member history and custom fields in current and previous states', () => {
+  const payload = {
+    data: [
+      {
+        id: 101,
+        personId: 42,
+        groupId: 5,
+        date: '2024-03-15T10:00:00Z',
+        comment: 'Vertrauliche Bemerkung zum Mitglied',
+        current: {
+          groupMemberStatus: 'active',
+          groupMemberRoleId: 2,
+          fields: {
+            telefonhandy: '+491761234567',
+            geburtsdatum: '1990-01-01',
+            custom_note: 'Geheime Information',
+          },
+        },
+        previous: {
+          groupMemberStatus: 'requested',
+          groupMemberRoleId: 1,
+          fields: {
+            telefonhandy: '+491700000000',
+            geburtsdatum: '1990-01-01',
+            custom_note: 'Alte geheime Information',
+          },
+        },
+      },
+    ],
+  }
+
+  const anonymized = anonymizeChurchToolsData(payload) as {
+    data: Array<{
+      id: number
+      personId: number
+      groupId: number
+      date: string
+      comment: string
+      current: {
+        groupMemberStatus: string
+        groupMemberRoleId: number
+        fields: {
+          telefonhandy: string
+          geburtsdatum: string
+          custom_note: string
+        }
+      }
+      previous: {
+        groupMemberStatus: string
+        groupMemberRoleId: number
+        fields: {
+          telefonhandy: string
+          geburtsdatum: string
+          custom_note: string
+        }
+      }
+    }>
+  }
+
+  const entry = anonymized.data[0]
+  assert.ok(entry)
+  assert.equal(entry.id, 101)
+  assert.equal(entry.personId, 42)
+  assert.equal(entry.groupId, 5)
+  assert.equal(entry.comment, 'Anonymized comment 1')
+  assert.equal(entry.date, '2000-01-01T12:00:00.000Z')
+
+  assert.equal(entry.current.groupMemberStatus, 'active')
+  assert.equal(entry.current.groupMemberRoleId, 2)
+  assert.equal(entry.current.fields.telefonhandy, '+49 555 010001')
+  assert.equal(entry.current.fields.geburtsdatum, '2000-01-01')
+  assert.equal(entry.current.fields.custom_note, 'Anonymized custom_note 1')
+
+  assert.equal(entry.previous.groupMemberStatus, 'requested')
+  assert.equal(entry.previous.groupMemberRoleId, 1)
+  assert.equal(entry.previous.fields.telefonhandy, '+49 555 010001')
+  assert.equal(entry.previous.fields.geburtsdatum, '2000-01-01')
+  assert.equal(entry.previous.fields.custom_note, 'Anonymized custom_note 1')
+})
