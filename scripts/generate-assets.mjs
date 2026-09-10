@@ -1,5 +1,7 @@
+import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
 import * as cheerio from 'cheerio'
@@ -9,10 +11,11 @@ import YAML from 'yaml'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(__dirname, '..')
 const generatedDir = path.join(projectRoot, 'generated')
+const execFileAsync = promisify(execFile)
 
-const OPENAPI_SOURCE =
-  process.env.CHURCHTOOLS_OPENAPI_SOURCE ??
-  path.resolve(projectRoot, '../churchtools/docs/openApi/openapi.yaml')
+const OPENAPI_SOURCE = process.env.CHURCHTOOLS_OPENAPI_SOURCE
+const CHURCHTOOLS_REPOSITORY =
+  process.env.CHURCHTOOLS_REPOSITORY ?? path.resolve(projectRoot, '../churchtools')
 
 const AUTHDOC_URL =
   process.env.CHURCHTOOLS_AUTHDOC_URL ??
@@ -22,13 +25,7 @@ const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'options', 'head'
 
 await fs.mkdir(generatedDir, { recursive: true })
 
-const openapiYaml = await fs.readFile(OPENAPI_SOURCE, 'utf8').catch((error) => {
-  throw new Error(
-    `Unable to read ChurchTools OpenAPI source at ${OPENAPI_SOURCE}. ` +
-      'Set CHURCHTOOLS_OPENAPI_SOURCE to the correct file before building. ' +
-      `Original error: ${error instanceof Error ? error.message : String(error)}`,
-  )
-})
+const openapiYaml = await loadOpenApiYaml()
 
 const authdocHtmlResponse = await fetch(AUTHDOC_URL)
 
@@ -60,6 +57,39 @@ await Promise.all([
 ])
 
 console.log(`Generated ChurchTools assets in ${generatedDir}`)
+
+async function loadOpenApiYaml() {
+  if (OPENAPI_SOURCE) {
+    return fs.readFile(OPENAPI_SOURCE, 'utf8').catch((error) => {
+      throw new Error(
+        `Unable to read ChurchTools OpenAPI source at ${OPENAPI_SOURCE}. ` +
+          `Original error: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    })
+  }
+
+  try {
+    await execFileAsync('git', ['-C', CHURCHTOOLS_REPOSITORY, 'fetch', 'origin', 'master'])
+    const [{ stdout: openapi }, { stdout: revision }] = await Promise.all([
+      execFileAsync(
+        'git',
+        ['-C', CHURCHTOOLS_REPOSITORY, 'show', 'FETCH_HEAD:docs/openApi/openapi.yaml'],
+        { maxBuffer: 10 * 1024 * 1024 },
+      ),
+      execFileAsync('git', ['-C', CHURCHTOOLS_REPOSITORY, 'rev-parse', '--short', 'FETCH_HEAD']),
+    ])
+
+    console.log(`Using ChurchTools OpenAPI from origin/master at ${revision.trim()}`)
+    return openapi
+  } catch (error) {
+    throw new Error(
+      `Unable to update ChurchTools master in ${CHURCHTOOLS_REPOSITORY} and read docs/openApi/openapi.yaml. ` +
+        'Set CHURCHTOOLS_REPOSITORY to an accessible ChurchTools checkout or ' +
+        'CHURCHTOOLS_OPENAPI_SOURCE to a specific file. ' +
+        `Original error: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+}
 
 function removeHiddenOperations(openapiDocument) {
   const paths = openapiDocument?.paths ?? {}

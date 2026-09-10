@@ -98,13 +98,19 @@ npm run check
 
 ## Build-Time Inputs
 
-By default, `npm run build` expects the ChurchTools monorepo to exist next to this repository and reads:
+By default, `npm run build` expects the ChurchTools monorepo to exist next to this repository. It fetches `origin/master` without changing the repository's current branch or working tree, then reads the OpenAPI document directly from that fetched revision:
 
 ```text
-../churchtools/docs/openApi/openapi.yaml
+../churchtools @ FETCH_HEAD:docs/openApi/openapi.yaml
 ```
 
-If the file is somewhere else, override it with:
+If the repository is somewhere else, override its location with:
+
+```bash
+CHURCHTOOLS_REPOSITORY=/absolute/path/to/churchtools npm run build
+```
+
+To skip the Git update and use a specific file instead, override the source with:
 
 ```bash
 CHURCHTOOLS_OPENAPI_SOURCE=/absolute/path/to/openapi.yaml npm run build

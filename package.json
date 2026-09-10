@@ -1,6 +1,6 @@
 {
   "name": "churchtools-mcp-server",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "MCP server for ChurchTools API exploration, rights lookup, and Academy search.",
   "type": "module",
   "main": "./dist/index.js",
