@@ -399,6 +399,138 @@ test('anonymizes settings payloads with nested module maps and setting item reco
   assert.equal(anonymizedArray.data[1]?.value, 'Anonymized signature 2')
 })
 
+test('anonymizes arbitrary strings nested in person setting values', () => {
+  const payload = {
+    data: [
+      {
+        module: 'churchservice',
+        attribute: 'selectedAbsentPersons',
+        value: {
+          selections: [
+            {
+              lastUsed: '2026-08-07',
+              bezeichnung: 'Max Mustermann',
+              id: '42',
+            },
+          ],
+        },
+      },
+      {
+        module: 'global',
+        attribute: 'seletedSimluatePersons',
+        value: [
+          {
+            displayName: 'Erika Beispiel',
+            aliases: ['Erika', 'E. Beispiel'],
+            personId: 43,
+            custom: {
+              module: 'Confidential module note',
+              attribute: 'Confidential attribute note',
+              value: 'Confidential value',
+            },
+          },
+        ],
+      },
+    ],
+  }
+
+  const anonymized = anonymizeChurchToolsData(payload) as {
+    data: [
+      {
+        module: string
+        attribute: string
+        value: {
+          selections: Array<{ lastUsed: string; bezeichnung: string; id: string }>
+        }
+      },
+      {
+        module: string
+        attribute: string
+        value: Array<{
+          displayName: string
+          aliases: string[]
+          personId: number
+          custom: { module: string; attribute: string; value: string }
+        }>
+      },
+    ]
+  }
+
+  assert.equal(anonymized.data[0]?.module, 'churchservice')
+  assert.equal(anonymized.data[0]?.attribute, 'selectedAbsentPersons')
+  assert.equal(
+    anonymized.data[0]?.value.selections[0]?.bezeichnung,
+    'Anonymized bezeichnung 1',
+  )
+  assert.equal(anonymized.data[0]?.value.selections[0]?.id, 'Anonymized id 1')
+  assert.deepEqual(anonymized.data[1]?.value[0]?.aliases, [
+    'Anonymized setting value 2',
+    'Anonymized setting value 2',
+  ])
+  assert.equal(anonymized.data[1]?.value[0]?.displayName, 'Anonymized displayName 2')
+  assert.equal(anonymized.data[1]?.value[0]?.personId, 43)
+  assert.deepEqual(anonymized.data[1]?.value[0]?.custom, {
+    module: 'Anonymized module 2',
+    attribute: 'Anonymized attribute 2',
+    value: 'Anonymized value 2',
+  })
+})
+
+test('anonymizes derived text in person startpage items without changing other widgets', () => {
+  const payload = {
+    data: [
+      {
+        key: 'birthday-next',
+        title: 'Geburtstage',
+        items: [
+          {
+            title: 'Max Mustermann',
+            summaryText: 'Wird 42 am 10.09.2026',
+            details: {
+              domainObject: {
+                id: 42,
+                domainType: 'person',
+                domainIdentifier: '42',
+                title: 'Max Mustermann',
+                domainAttributes: {
+                  firstName: 'Max',
+                  lastName: 'Mustermann',
+                  birthday: '1984-09-10',
+                },
+              },
+            },
+          },
+          {
+            title: 'Gottesdienst',
+            summaryText: 'Sonntag, 10:00 Uhr',
+            details: {
+              domainObject: {
+                id: 7,
+                domainType: 'event',
+                domainIdentifier: '7',
+                title: 'Gottesdienst',
+              },
+            },
+          },
+        ],
+      },
+    ],
+  }
+
+  const anonymized = anonymizeChurchToolsData(payload) as typeof payload
+  const birthdayItem = anonymized.data[0]?.items[0]
+  const appointmentItem = anonymized.data[0]?.items[1]
+
+  assert.equal(anonymized.data[0]?.title, 'Geburtstage')
+  assert.equal(birthdayItem?.title, 'Person 1')
+  assert.equal(birthdayItem?.summaryText, 'Anonymized summaryText 1')
+  assert.equal(birthdayItem?.details.domainObject.title, 'Person 1')
+  assert.equal(birthdayItem?.details.domainObject.domainAttributes?.firstName, 'Person1')
+  assert.equal(birthdayItem?.details.domainObject.domainAttributes?.lastName, 'Alias1')
+  assert.equal(appointmentItem?.title, 'Gottesdienst')
+  assert.equal(appointmentItem?.summaryText, 'Sonntag, 10:00 Uhr')
+})
+
 test('anonymizes log entry payloads from /logs including personName, message, and simulated users', () => {
   const payload = {
     data: [
@@ -577,5 +709,3 @@ test('respects anonymizeFinanceAmounts: false by preserving numeric amounts whil
   assert.equal(anonymized.transaction.note, 'Anonymized note 1')
   assert.equal(anonymized.transaction.donator.firstName, 'Person1')
 })
-
-

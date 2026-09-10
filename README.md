@@ -33,6 +33,8 @@ The server reads its configuration from environment variables:
 
 When anonymization is enabled, live `churchtools_api_request` responses are sanitized on the MCP layer before they are returned to the model. The sanitizer targets ChurchTools person, address, and finance payloads. Sensitive credential keys (passwords, tokens, secrets) are always redacted regardless of settings.
 
+Person search filters are unavailable while anonymization is enabled because server-side matching against cleartext personal data would provide an inference oracle. Global `GET /search` requests remain available when `domain_types[]` explicitly contains only `group`, `song`, `wiki_page`, or `action`.
+
 ## Privacy Disclaimer
 
 This project anonymizes sensitive data on a best-effort basis only. It is designed to reduce exposure of personal and other sensitive data to LLMs, but it cannot guarantee complete protection in every response shape or free-text field.

@@ -236,6 +236,8 @@ const SETTING_SIGNATURE_KEYS = new Set([
   'personsignature',
 ])
 
+const SETTING_METADATA_KEYS = new Set(['module', 'attribute', 'key', 'settingKey'])
+
 export interface AnonymizationOptions {
   anonymizePersonalData?: boolean
   anonymizePostalCodes?: boolean
@@ -286,10 +288,15 @@ class ChurchToolsDataAnonymizer {
     }
 
     const context = this.resolveContext(value, parentContext)
-    const settingKeyName = getSettingKeyName(value)
+    const settingKeyName = parentContext.kind === 'setting' ? null : getSettingKeyName(value)
     const anonymized: Record<string, unknown> = {}
 
     for (const [key, entry] of Object.entries(value)) {
+      if (settingKeyName && SETTING_METADATA_KEYS.has(key)) {
+        anonymized[key] = entry
+        continue
+      }
+
       if (Array.isArray(entry) || isRecord(entry)) {
         anonymized[key] = this.anonymize(entry, context)
         continue
@@ -332,6 +339,10 @@ class ChurchToolsDataAnonymizer {
     }
 
     if (isSettingLikeRecord(value)) {
+      if (parentContext.kind === 'setting') {
+        return parentContext
+      }
+
       return {
         kind: 'setting',
         settingIndex: this.getSettingIndex(value),
@@ -425,6 +436,24 @@ class ChurchToolsDataAnonymizer {
       return globalMatch.value
     }
 
+    if (
+      context.kind === null &&
+      typeof value === 'string' &&
+      (key === 'title' || key === 'summaryText') &&
+      record
+    ) {
+      const personDomainObject = getPersonWidgetDomainObject(record)
+
+      if (personDomainObject) {
+        return this.anonymizePersonString(
+          key,
+          value,
+          this.getPersonIndex(personDomainObject),
+          record,
+        )
+      }
+    }
+
     if (key && typeof value === 'string') {
       const lowerKey = key.toLowerCase()
 
@@ -454,6 +483,10 @@ class ChurchToolsDataAnonymizer {
         return this.anonymizeAddressString(key, value, context.addressIndex ?? 1)
       }
 
+      if (context.kind === 'setting') {
+        return this.anonymizeSettingString(key, context.settingIndex ?? 1)
+      }
+
       return this.anonymizeFinanceString(key, value, context.financeIndex ?? 1)
     }
 
@@ -464,6 +497,10 @@ class ChurchToolsDataAnonymizer {
 
       if (context.kind === 'address') {
         return this.anonymizeAddressNumber(key, value, context.addressIndex ?? 1)
+      }
+
+      if (context.kind === 'setting') {
+        return value
       }
 
       return this.anonymizeFinanceNumber(key, value, context.financeIndex ?? 1)
@@ -550,6 +587,10 @@ class ChurchToolsDataAnonymizer {
     }
 
     return `Anonymized ${key} ${index}`
+  }
+
+  private anonymizeSettingString(key: string | undefined, index: number): string {
+    return key ? `Anonymized ${key} ${index}` : `Anonymized setting value ${index}`
   }
 
   private anonymizePersonNumber(key: string | undefined, value: number, index: number): number {
@@ -743,6 +784,35 @@ function isPersonLikeRecord(value: Record<string, unknown>): boolean {
   }
 
   return false
+}
+
+function getPersonWidgetDomainObject(
+  value: Record<string, unknown>,
+): Record<string, unknown> | null {
+  if (typeof value.title !== 'string' || typeof value.summaryText !== 'string') {
+    return null
+  }
+
+  const details = isRecord(value.details) ? value.details : null
+  const avatar = details && isRecord(details.avatar) ? details.avatar : null
+  const candidates = [
+    details?.domainObject,
+    avatar?.primaryDomainObject,
+    value.actionData,
+  ]
+
+  for (const candidate of candidates) {
+    if (
+      isRecord(candidate) &&
+      (candidate.domainType === 'person' ||
+        typeof candidate.personId === 'number' ||
+        isPersonLikeRecord(candidate))
+    ) {
+      return candidate
+    }
+  }
+
+  return null
 }
 
 function isAddressLikeRecord(value: Record<string, unknown>): boolean {

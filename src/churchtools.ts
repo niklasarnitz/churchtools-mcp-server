@@ -6,6 +6,17 @@ import {
 } from './anonymize.js'
 
 const METHODS_WITHOUT_BODY = new Set(['GET', 'HEAD'])
+const SAFE_GLOBAL_SEARCH_DOMAIN_TYPES = new Set(['group', 'song', 'wiki_page', 'action'])
+const PERSON_SEARCH_QUERY_KEYS = new Set([
+  'firstname',
+  'nickname',
+  'lastname',
+  'query',
+  'email',
+  'email-exact',
+  'birthday_before',
+  'birthday_after',
+])
 
 export class ChurchToolsApiClient {
   constructor(private readonly config: ServerConfig) {}
@@ -22,6 +33,7 @@ export class ChurchToolsApiClient {
   }) {
     const method = (args.method ?? 'GET').toUpperCase()
     const url = this.buildUrl(args.path, args.query)
+    assertPersonSearchIsAllowed(url, method, this.config.anonymizePersonalData)
     const headers = new Headers({
       Accept: 'application/json, text/plain;q=0.9, */*;q=0.8',
       Authorization: `Login ${this.config.loginToken}`,
@@ -72,7 +84,9 @@ export class ChurchToolsApiClient {
 
     const responseHeaders: Record<string, string> = {}
     response.headers.forEach((value, key) => {
-      responseHeaders[key] = value
+      if (key.toLowerCase() !== 'set-cookie') {
+        responseHeaders[key] = value
+      }
     })
 
     return {
@@ -158,6 +172,46 @@ function normalizeChurchToolsPath(rawPath: string, instanceUrl: string): string 
 
 function ensureTrailingSlash(value: string): string {
   return value.endsWith('/') ? value : `${value}/`
+}
+
+function assertPersonSearchIsAllowed(
+  urlString: string,
+  method: string,
+  anonymizePersonalData: boolean,
+): void {
+  if (!anonymizePersonalData || (method !== 'GET' && method !== 'HEAD')) {
+    return
+  }
+
+  const url = new URL(urlString)
+  const pathname = decodeURIComponent(url.pathname)
+    .replace(/\/+/g, '/')
+    .replace(/\/+$/, '')
+  let containsPersonSearch = false
+
+  if (pathname === '/api/search') {
+    const domainTypes = url.searchParams.getAll('domain_types[]')
+    const hasUnsupportedDomainTypeKey = [...url.searchParams.keys()].some(
+      (key) => key.startsWith('domain_types') && key !== 'domain_types[]',
+    )
+
+    containsPersonSearch =
+      hasUnsupportedDomainTypeKey ||
+      domainTypes.length === 0 ||
+      domainTypes.some((domainType) => !SAFE_GLOBAL_SEARCH_DOMAIN_TYPES.has(domainType))
+  }
+
+  if (pathname === '/api/persons') {
+    containsPersonSearch = [...url.searchParams.keys()].some((key) =>
+      PERSON_SEARCH_QUERY_KEYS.has(key.toLowerCase()),
+    )
+  }
+
+  if (containsPersonSearch) {
+    throw new Error(
+      'Person searches are unavailable when personal data anonymization is enabled. For GET /search, explicitly restrict domain_types[] to group, song, wiki_page, or action.',
+    )
+  }
 }
 
 function parseResponseBody(rawText: string, contentType: string): unknown {
