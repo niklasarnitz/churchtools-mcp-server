@@ -117,7 +117,6 @@ export function registerCalendarAppointmentTools(
       return asTextResult({
         calendarId,
         created: response.ok,
-        requestBody: body,
         response,
       })
     },

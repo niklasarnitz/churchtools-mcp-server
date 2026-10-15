@@ -60,7 +60,7 @@ const PERSON_PHONE_KEYS = new Set([
   'phone',
 ])
 
-const PERSON_IMAGE_KEYS = new Set(['image', 'imageUrl', 'familyImageUrl'])
+const PERSON_IMAGE_KEYS = new Set(['image'])
 
 const PERSON_IDENTIFIER_KEYS = new Set(['guid', 'cmsUserId', 'optigemId'])
 
@@ -116,12 +116,10 @@ const PERSON_LOCATION_KEYS = new Set([
 
 const PERSON_PRESERVE_STRING_KEYS = new Set([
   'acceptedType',
-  'apiUrl',
   'color',
   'degreeOfRelationship',
   'domainIdentifier',
   'domainType',
-  'frontendUrl',
   'icon',
   'module',
   'relationshipName',
@@ -159,14 +157,10 @@ const POSTAL_CODE_KEYS = new Set([
   'postal_code',
 ])
 
-const ADDRESS_URL_KEYS = new Set(['markerUrl'])
-
 const ADDRESS_PRESERVE_STRING_KEYS = new Set([
-  'apiUrl',
   'color',
   'domainIdentifier',
   'domainType',
-  'frontendUrl',
   'icon',
 ])
 
@@ -213,13 +207,10 @@ const FINANCE_AMOUNT_KEYS = new Set([
 ])
 
 const FINANCE_PRESERVE_STRING_KEYS = new Set([
-  'apiUrl',
   'color',
   'domainIdentifier',
   'domainType',
-  'frontendUrl',
   'icon',
-  'name',
 ])
 
 const SETTING_SIGNATURE_KEYS = new Set([
@@ -290,20 +281,31 @@ class ChurchToolsDataAnonymizer {
     const context = this.resolveContext(value, parentContext)
     const settingKeyName = parentContext.kind === 'setting' ? null : getSettingKeyName(value)
     const anonymized: Record<string, unknown> = {}
+    let redactedKeyIndex = 0
 
     for (const [key, entry] of Object.entries(value)) {
+      // Preserve schema-like field names, not free-text dictionary keys.
+      const outputKey = /^[A-Za-z_][A-Za-z0-9_]*$|^\d+$/.test(key)
+        ? key
+        : `[redacted key ${++redactedKeyIndex}]`
       if (settingKeyName && SETTING_METADATA_KEYS.has(key)) {
-        anonymized[key] = entry
-        continue
-      }
-
-      if (Array.isArray(entry) || isRecord(entry)) {
-        anonymized[key] = this.anonymize(entry, context)
+        anonymized[outputKey] = entry
         continue
       }
 
       const effectiveKey = key === 'value' && settingKeyName ? settingKeyName : key
-      anonymized[key] = this.anonymizePrimitive(effectiveKey, entry, context, value)
+      const globalMatch = anonymizeGlobalSensitiveValue(effectiveKey, entry)
+      if (globalMatch.matched) {
+        anonymized[outputKey] = outputKey === key ? globalMatch.value : '[redacted]'
+        continue
+      }
+
+      if (Array.isArray(entry) || isRecord(entry)) {
+        anonymized[outputKey] = this.anonymize(entry, context)
+        continue
+      }
+
+      anonymized[outputKey] = this.anonymizePrimitive(effectiveKey, entry, context, value)
     }
 
     return anonymized
@@ -430,12 +432,6 @@ class ChurchToolsDataAnonymizer {
       return value
     }
 
-    const globalMatch = anonymizeGlobalSensitivePrimitive(key, value)
-
-    if (globalMatch.matched) {
-      return globalMatch.value
-    }
-
     if (
       context.kind === null &&
       typeof value === 'string' &&
@@ -469,9 +465,9 @@ class ChurchToolsDataAnonymizer {
     }
 
     if (context.kind === null) {
-      return typeof value === 'string' && !PERSON_EMAIL_KEYS.has(key ?? '')
-        ? sanitizeEmbeddedEmails(value)
-        : value
+      // Unknown strings can contain names, addresses or error details. Do not
+      // infer safety from the absence of a recognizable person record.
+      return typeof value === 'string' ? '[redacted text]' : value
     }
 
     if (typeof value === 'string') {
@@ -633,10 +629,6 @@ class ChurchToolsDataAnonymizer {
       return addressValue(key, index)
     }
 
-    if (ADDRESS_URL_KEYS.has(key)) {
-      return `https://anonymized.invalid/address/${index}/${key}`
-    }
-
     if (key.toLowerCase().includes('date')) {
       return syntheticDate(value, index)
     }
@@ -680,13 +672,14 @@ class ChurchToolsDataAnonymizer {
       if (this.options.anonymizeFinanceAmounts === false) {
         return value
       }
+      return String(syntheticFinanceAmount(index))
     }
 
     if (FINANCE_DATE_KEYS.has(key) || key.toLowerCase().includes('date')) {
       return syntheticDate(value, index)
     }
 
-    return value
+    return financeTextValue(key, index)
   }
 
   private anonymizeFinanceNumber(key: string | undefined, value: number, index: number): number {
@@ -907,7 +900,7 @@ function getSettingKeyName(value: Record<string, unknown>): string | null {
   return null
 }
 
-function anonymizeGlobalSensitivePrimitive(
+function anonymizeGlobalSensitiveValue(
   key: string | undefined,
   value: unknown,
 ): { matched: boolean; value: unknown } {
@@ -916,6 +909,14 @@ function anonymizeGlobalSensitivePrimitive(
   }
 
   const normalizedKey = key.toLowerCase()
+
+  if (value === null || value === undefined) {
+    return { matched: false, value }
+  }
+
+  if (normalizedKey.endsWith('url') || normalizedKey.endsWith('uri')) {
+    return { matched: true, value: '[redacted URL]' }
+  }
 
   if (
     typeof value === 'boolean' &&
@@ -929,10 +930,23 @@ function anonymizeGlobalSensitivePrimitive(
   }
 
   if (
+    typeof value !== 'string' &&
+    (PERSON_EMAIL_KEYS.has(key) || PERSON_PHONE_KEYS.has(key) ||
+      normalizedKey.includes('email') || normalizedKey.includes('phone') ||
+      normalizedKey.includes('telefon') || normalizedKey.includes('mobile'))
+  ) {
+    return { matched: true, value: '[redacted contact]' }
+  }
+
+  if (
     normalizedKey === 'password' ||
     normalizedKey.endsWith('password') ||
     normalizedKey === 'passcode' ||
     normalizedKey === 'pin' ||
+    normalizedKey === 'authorization' ||
+    normalizedKey === 'proxy-authorization' ||
+    normalizedKey === 'cookie' ||
+    normalizedKey === 'set-cookie' ||
     normalizedKey === 'token' ||
     normalizedKey.endsWith('token') ||
     normalizedKey.includes('secret') ||
@@ -1207,10 +1221,4 @@ function syntheticCoordinate(index: number, kind: 'latitude' | 'longitude'): num
 
 function syntheticFinanceAmount(index: number): number {
   return 10_000 + index * 111
-}
-
-const EMBEDDED_EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g
-
-function sanitizeEmbeddedEmails(text: string): string {
-  return text.replace(EMBEDDED_EMAIL_REGEX, '[redacted email]')
 }

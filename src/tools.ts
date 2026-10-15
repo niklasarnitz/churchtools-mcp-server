@@ -16,7 +16,7 @@ export function registerTools(
   const apiClient = new ChurchToolsApiClient(config)
   const academyClient = new ChurchToolsAcademyClient(config.academyLocale)
   const liveApiDescription = config.anonymizePersonalData
-    ? 'Make a live request against the configured ChurchTools instance using the server-configured login token. Use this to test endpoints, confirm data shapes, and extract data from the live system. Hinweis: personenbezogene Daten in Live-Antworten werden auf MCP-Ebene anonymisiert, bevor sie an das Modell weitergegeben werden.'
+    ? 'Make a live request against the configured ChurchTools instance using the server-configured login token. Use this to test endpoints, confirm data shapes, and extract data from the live system. Privacy: best-effort pseudonymization masks sensitive fields, URLs, and unclassified text; IDs and structural values remain visible. This does not guarantee complete anonymity. Person searches are restricted.'
     : 'Make a live request against the configured ChurchTools instance using the server-configured login token. Use this to test endpoints, confirm data shapes, and extract data from the live system.'
 
   server.registerTool(

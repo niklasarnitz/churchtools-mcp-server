@@ -230,7 +230,7 @@ test('anonymizes finance payloads and credential-like fields', () => {
   const firstSuggestion = anonymized.statementMovement.suggestions[0]
 
   assert.ok(firstSuggestion)
-  assert.equal(firstSuggestion.name, 'Likely match')
+  assert.equal(firstSuggestion.name, 'Anonymized name 1')
   assert.equal(
     firstSuggestion.reason,
     'Anonymized reason 1',
@@ -240,7 +240,7 @@ test('anonymizes finance payloads and credential-like fields', () => {
     'Anonymized value 1',
   )
 
-  assert.equal(anonymized.client.name, 'First Client')
+  assert.equal(anonymized.client.name, 'Anonymized name 2')
   assert.equal(anonymized.client.email, 'finance2@example.invalid')
   assert.equal(anonymized.client.phone, '+49 555 010002')
   assert.equal(anonymized.client.postalCode, '20002')
@@ -366,9 +366,9 @@ test('anonymizes settings payloads with nested module maps and setting item reco
     '[redacted twoFactorSecret]',
   )
   assert.equal(anonymizedNested.data.churchcore.twoFactorEnabled, true)
-  assert.equal(anonymizedNested.data.churchcore.theme, 'dark')
+  assert.equal(anonymizedNested.data.churchcore.theme, '[redacted text]')
   assert.equal(anonymizedNested.data.churchdb.signature, 'Anonymized signature 1')
-  assert.equal(anonymizedNested.data.churchdb.exportFormat, 'pdf')
+  assert.equal(anonymizedNested.data.churchdb.exportFormat, '[redacted text]')
 
   const arrayPayload = {
     data: [
@@ -476,7 +476,7 @@ test('anonymizes arbitrary strings nested in person setting values', () => {
   })
 })
 
-test('anonymizes derived text in person startpage items without changing other widgets', () => {
+test('anonymizes person startpage items and redacts unclassified widget text', () => {
   const payload = {
     data: [
       {
@@ -521,14 +521,14 @@ test('anonymizes derived text in person startpage items without changing other w
   const birthdayItem = anonymized.data[0]?.items[0]
   const appointmentItem = anonymized.data[0]?.items[1]
 
-  assert.equal(anonymized.data[0]?.title, 'Geburtstage')
+  assert.equal(anonymized.data[0]?.title, '[redacted text]')
   assert.equal(birthdayItem?.title, 'Person 1')
   assert.equal(birthdayItem?.summaryText, 'Anonymized summaryText 1')
   assert.equal(birthdayItem?.details.domainObject.title, 'Person 1')
   assert.equal(birthdayItem?.details.domainObject.domainAttributes?.firstName, 'Person1')
   assert.equal(birthdayItem?.details.domainObject.domainAttributes?.lastName, 'Alias1')
-  assert.equal(appointmentItem?.title, 'Gottesdienst')
-  assert.equal(appointmentItem?.summaryText, 'Sonntag, 10:00 Uhr')
+  assert.equal(appointmentItem?.title, '[redacted text]')
+  assert.equal(appointmentItem?.summaryText, '[redacted text]')
 })
 
 test('anonymizes log entry payloads from /logs including personName, message, and simulated users', () => {
@@ -636,7 +636,7 @@ test('anonymizes log entry payloads from /logs including personName, message, an
   assert.equal(entry3.person, null)
 })
 
-test('sanitizes embedded email addresses in unclassified strings', () => {
+test('redacts entire unclassified strings rather than guessing which parts are personal', () => {
   const payload = {
     customNotice: 'Contact support at support@example.com for further questions',
   }
@@ -647,7 +647,7 @@ test('sanitizes embedded email addresses in unclassified strings', () => {
 
   assert.equal(
     anonymized.customNotice,
-    'Contact support at [redacted email] for further questions',
+    '[redacted text]',
   )
 })
 
@@ -682,11 +682,12 @@ test('respects anonymizePostalCodes: false by preserving postal codes while anon
   assert.equal(anonymized.address.postalcode, '10115')
 })
 
-test('respects anonymizeFinanceAmounts: false by preserving numeric amounts while anonymizing notes', () => {
+test('respects anonymizeFinanceAmounts: false for numeric and string amounts while anonymizing notes', () => {
   const payload = {
     transaction: {
       amount: 450.75,
       balance: 1200.5,
+      budget: '93847.61',
       documentDate: '2024-01-01',
       documentNumber: 'DOC-100',
       note: 'Monatsbeitrag',
@@ -701,11 +702,12 @@ test('respects anonymizeFinanceAmounts: false by preserving numeric amounts whil
   const anonymized = anonymizeChurchToolsData(payload, {
     anonymizeFinanceAmounts: false,
   }) as {
-    transaction: { amount: number; balance: number; note: string; donator: { firstName: string } }
+    transaction: { amount: number; balance: number; budget: string; note: string; donator: { firstName: string } }
   }
 
   assert.equal(anonymized.transaction.amount, 450.75)
   assert.equal(anonymized.transaction.balance, 1200.5)
+  assert.equal(anonymized.transaction.budget, '93847.61')
   assert.equal(anonymized.transaction.note, 'Anonymized note 1')
   assert.equal(anonymized.transaction.donator.firstName, 'Person1')
 })

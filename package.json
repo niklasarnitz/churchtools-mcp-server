@@ -1,6 +1,6 @@
 {
   "name": "churchtools-mcp-server",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "MCP server for ChurchTools API exploration, rights lookup, and Academy search.",
   "type": "module",
   "main": "./dist/index.js",
@@ -22,6 +22,7 @@
     "generate": "node ./scripts/generate-assets.mjs",
     "build": "npm run generate && tsup",
     "dev": "npm run generate && tsx src/index.ts",
+    "test": "node --import tsx --test src/*.test.ts",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck",
     "prepack": "npm run build"

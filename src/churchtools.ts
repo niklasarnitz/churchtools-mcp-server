@@ -6,7 +6,16 @@ import {
 } from './anonymize.js'
 
 const METHODS_WITHOUT_BODY = new Set(['GET', 'HEAD'])
+const SAFE_RESPONSE_CONTENT_TYPES = new Set([
+  'application/json', 'application/problem+json', 'text/plain', 'text/html',
+])
 const SAFE_GLOBAL_SEARCH_DOMAIN_TYPES = new Set(['group', 'song', 'wiki_page', 'action'])
+const SAFE_MEMBER_QUERY_KEYS = new Set([
+  'page', 'limit', 'role_ids[]', 'person_id[]', 'group_member_statuses[]',
+  'allowed_chat_users_only', 'allowed_chat_writers_only',
+  'member_start_date_after', 'member_start_date_before',
+  'orderFields[]', 'orderDirections[]', 'personFields[]', 'include',
+])
 const PERSON_SEARCH_QUERY_KEYS = new Set([
   'firstname',
   'nickname',
@@ -58,6 +67,8 @@ export class ChurchToolsApiClient {
     const requestInit: RequestInit = {
       method,
       headers,
+      // A redirect could leave the validated origin or /api boundary.
+      redirect: 'manual',
     }
 
     if (body !== undefined) {
@@ -66,9 +77,13 @@ export class ChurchToolsApiClient {
 
     const response = await fetch(url, requestInit)
 
-    const contentType = response.headers.get('content-type') ?? 'application/octet-stream'
+    const rawContentType = response.headers.get('content-type') ?? 'application/octet-stream'
+    const mediaType = rawContentType.split(';')[0]?.trim().toLowerCase() ?? ''
+    const contentType = this.config.anonymizePersonalData
+      ? SAFE_RESPONSE_CONTENT_TYPES.has(mediaType) ? mediaType : 'application/octet-stream'
+      : rawContentType
     const rawText = await response.text()
-    const parsedBody = parseResponseBody(rawText, contentType)
+    const parsedBody = parseResponseBody(rawText, rawContentType)
     const responseBody = this.config.anonymizePersonalData
       ? anonymizeResponseBody(parsedBody, contentType, {
           anonymizePostalCodes: this.config.anonymizePostalCodes,
@@ -84,7 +99,9 @@ export class ChurchToolsApiClient {
 
     const responseHeaders: Record<string, string> = {}
     response.headers.forEach((value, key) => {
-      if (key.toLowerCase() !== 'set-cookie') {
+      if (key === 'content-type') {
+        responseHeaders[key] = contentType
+      } else if (!this.config.anonymizePersonalData && key !== 'set-cookie') {
         responseHeaders[key] = value
       }
     })
@@ -92,8 +109,8 @@ export class ChurchToolsApiClient {
     return {
       ok: response.ok,
       status: response.status,
-      statusText: response.statusText,
-      url,
+      statusText: this.config.anonymizePersonalData ? '' : response.statusText,
+      url: this.config.anonymizePersonalData ? '[redacted request URL]' : url,
       method,
       anonymization: {
         enabled: this.config.anonymizePersonalData,
@@ -102,7 +119,7 @@ export class ChurchToolsApiClient {
         financeAmountsAnonymized:
           this.config.anonymizePersonalData && this.config.anonymizeFinanceAmounts,
         note: this.config.anonymizePersonalData
-          ? 'Personenbezogene Daten wurden auf MCP-Ebene anonymisiert, bevor diese Antwort an das Modell weitergegeben wurde.'
+          ? 'Best-effort-Pseudonymisierung: sensible Felder, URLs und unbekannte Texte wurden gefiltert. IDs und strukturelle Daten bleiben erhalten; vollstaendige Anonymitaet ist nicht garantiert.'
           : 'Personenbezogene Daten werden unveraendert an das Modell weitergegeben, weil die MCP-Anonymisierung deaktiviert ist.',
       },
       contentType,
@@ -122,6 +139,17 @@ export class ChurchToolsApiClient {
   ): string {
     const normalizedPath = normalizeChurchToolsPath(rawPath, this.config.instanceUrl)
     const url = new URL(normalizedPath, ensureTrailingSlash(this.config.instanceUrl))
+
+    if (
+      url.origin !== new URL(this.config.instanceUrl).origin ||
+      !/^\/api(?:\/|$)/.test(url.pathname) ||
+      /%(?:2f|5c|25|3f|23)/i.test(url.pathname)
+    ) {
+      throw new Error('Requests must target the configured ChurchTools /api path without encoded separators or nested encoding.')
+    }
+    // Validate percent escapes before fetch and before applying the search policy.
+    decodeURIComponent(url.pathname)
+    url.hash = ''
 
     for (const [key, value] of Object.entries(query ?? {})) {
       if (value === null || value === undefined) {
@@ -204,6 +232,14 @@ function assertPersonSearchIsAllowed(
   if (pathname === '/api/persons') {
     containsPersonSearch = [...url.searchParams.keys()].some((key) =>
       PERSON_SEARCH_QUERY_KEYS.has(key.toLowerCase()),
+    )
+  }
+
+  if (/^\/api\/groups\/[^/]+\/(?:members|memberids)$/.test(pathname)) {
+    // Both routes accept arbitrary custom and person_<field> filters. Only
+    // explicitly non-personal listing controls may reach the upstream server.
+    containsPersonSearch = [...url.searchParams.keys()].some(
+      (key) => !SAFE_MEMBER_QUERY_KEYS.has(key),
     )
   }
 
